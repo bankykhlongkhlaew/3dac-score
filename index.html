@@ -272,6 +272,7 @@ table.stbl{font-size:15px}
   <div class="nav-tab" onclick="showPage('sportman')">🎯 IMAC Sportsman</div>
   <div class="nav-tab" onclick="showPage('inter')">⭐ IMAC Intermediate</div>
   <div class="nav-tab" onclick="showPage('class3d')">🎵 3D Class</div>
+  <div class="nav-tab" onclick="showPage('kof')">👑 King of Foamies</div>
   <div class="nav-tab" onclick="showPage('board')">🏆 Scoreboard</div>
 </div>
 
@@ -412,6 +413,26 @@ table.stbl{font-size:15px}
 </div>
 </div>
 
+<!-- ═══ KING OF FOAMIES ═══ -->
+<div id="page-kof" class="page">
+<div class="wrap" style="max-width:680px">
+  <div class="judge-header">
+    <div class="jh-grp">
+      <label>กรรมการ</label>
+      <select id="kof-sel-judge" onchange="renderKofForm()"></select>
+    </div>
+    <div class="jh-grp">
+      <label>นักบิน</label>
+      <select id="kof-sel-pilot" onchange="renderKofForm()"></select>
+    </div>
+    <div class="flight-badge" id="kof-flight-badge">1 FLIGHT</div>
+  </div>
+  <div id="kof-content">
+    <div class="empty-state"><div class="icon">👑</div><p>เลือกกรรมการ และนักบิน<br>เพื่อเริ่มให้คะแนน King of Foamies (Wow Factor)</p></div>
+  </div>
+</div>
+</div>
+
 <!-- ═══ BOARD ═══ -->
 <div id="page-board" class="page">
 <div class="board-wrap">
@@ -493,6 +514,14 @@ const CLASSES = [
       { id:'c3d_aero',  name:'Aeromusical', rounds:2, type:'aero',  maxPer:null, desc:'3D Aeromusical – 2 เที่ยวบิน (Pair A/B/C ให้คะแนน)' },
       { id:'c3d_smack', name:'Smack',       rounds:2, type:'smack', maxPer:10,  desc:'3D Smack – 2 เที่ยวบิน (Wow Factor 0–10 ทีละ 0.5)' }
     ]
+  },
+  {
+    // King of Foamies: บิน 2 นาที 1 เที่ยว · Wow Factor 0–10 เหมือน Smack
+    // คะแนน = เฉลี่ยกรรมการทุกคนที่ให้คะแนน (ไม่ตัดสูงสุด-ต่ำสุด) · แสดงผลเป็นคะแนนเต็ม 10
+    id:'kof', name:'King of Foamies', color:'#c2410c',
+    combine:false, noTrim:true, scale:'raw', onlyScored:true,
+    note:'1 เที่ยวบิน 2 นาที · เฉลี่ยกรรมการ 3 ท่าน (ไม่ตัดคะแนน)',
+    subs:[{ id:'kof_s', name:'King of Foamies', rounds:1, type:'smack', maxPer:10, desc:'Wow Factor 0–10 ทีละ 0.5 · บิน 2 นาที' }]
   }
 ];
 
@@ -808,6 +837,7 @@ function startContest(){
   populateC3DPilots();
   populateAeroSelectors();
   populateSmackSelectors();
+  populateKofSelectors();
   pushMeta();
   renderBoard();
   showPage('basic');
@@ -1243,6 +1273,36 @@ function populateSmackSelectors(){
   sj.innerHTML='<option value="">-- กรรมการ --</option>'+S.judges.map(j=>`<option value="${j.id}">${j.name}</option>`).join('');
 }
 
+// ══════════════════════════════════════════════════
+// KING OF FOAMIES (ใช้ฟอร์ม Wow Factor เดียวกับ Smack)
+// ══════════════════════════════════════════════════
+const KOF_CID='kof', KOF_SID='kof_s';
+function populateKofSelectors(){
+  const sj=document.getElementById('kof-sel-judge'), sp=document.getElementById('kof-sel-pilot');
+  if(!sj||!sp) return;
+  const jv=sj.value, pv=sp.value;
+  sj.innerHTML='<option value="">-- กรรมการ --</option>'+S.judges.map(j=>`<option value="${j.id}">${j.name}</option>`).join('');
+  sp.innerHTML='<option value="">-- นักบิน --</option>'+S.pilots.map(p=>`<option value="${p.id}">${p.name}</option>`).join('');
+  sj.value=jv; sp.value=pv;
+}
+function renderKofForm(){
+  const jid=document.getElementById('kof-sel-judge').value;
+  const pid=document.getElementById('kof-sel-pilot').value;
+  const el=document.getElementById('kof-content');
+  const cDef=CLASSES.find(x=>x.id===KOF_CID), sDef=cDef.subs[0];
+  if(!jid||!pid){
+    el.innerHTML='<div class="empty-state"><div class="icon">👑</div><p>เลือกกรรมการ และนักบิน<br>เพื่อเริ่มให้คะแนน King of Foamies (Wow Factor)</p></div>';
+    return;
+  }
+  const round=getNextRound(jid,pid,KOF_CID,KOF_SID,sDef.rounds);
+  if(round>sDef.rounds){
+    const v=getFinal(jid,pid,KOF_CID,KOF_SID,1);
+    el.innerHTML=`<div class="empty-state"><div class="icon">✅</div><p>ให้คะแนนนักบินคนนี้แล้ว${v!==null?` (${v.toFixed(2)} / 10)`:''}<br><strong>King of Foamies</strong><br>เลือกนักบินคนถัดไปได้เลย</p></div>`;
+    return;
+  }
+  buildSmackForm(jid,pid,KOF_CID,KOF_SID,round,sDef,'kof-content');
+}
+
 function renderSmackForm(){
   const jid=document.getElementById('smack-sel-judge').value;
   const pid=document.getElementById('c3d-sel-pilot').value;
@@ -1265,7 +1325,7 @@ function renderSmackForm(){
   buildSmackForm(jid,pid,cid,sid,round,sDef);
 }
 
-function buildSmackForm(jid,pid,cid,sid,round,sDef){
+function buildSmackForm(jid,pid,cid,sid,round,sDef,targetId){
   const existing=getScoreObj(jid,pid,cid,sid,round)||{};
   const cur=existing.wow!==undefined?existing.wow:-1;
   const penKey=existing.penalty||'none';
@@ -1292,7 +1352,7 @@ function buildSmackForm(jid,pid,cid,sid,round,sDef){
   });
 
   const {raw,after,penPct}=calcSmack(jid,pid,cid,sid,round);
-  document.getElementById('c3d-content').innerHTML=`
+  document.getElementById(targetId||'c3d-content').innerHTML=`
     <div class="mnv-card ${cur>0?'scored':''}" id="smack-mc-wow-${round}">
       <div class="mnv-head">
         <div class="mnv-num">🔥</div>
@@ -1382,7 +1442,7 @@ function openSmackModal(jid,pid,cid,sid,round){
   const jname=S.judges.find(j=>j.id===jid)?.name||'?';
   document.getElementById('confirm-text').innerHTML=
     `<strong>${jname}</strong> → <strong>${pname}</strong><br>
-     ${cDef?.name||''} · Smack (Wow Factor) · Round ${round}<br>
+     ${cid===KOF_CID?'King of Foamies (Wow Factor)':(cDef?.name||'')+' · Smack (Wow Factor) · Round '+round}<br>
      คะแนนดิบ: <strong>${raw.toFixed(1)}</strong> | Penalty: ${penLabel}<br>
      <strong style="color:var(--accent);font-size:22px">${after.toFixed(2)}</strong> คะแนน / 10<br><br>ยืนยัน?`;
   _smackP={jid,pid,cid,sid,round};
@@ -1556,7 +1616,7 @@ function confirmSubmit(){
     ensureObj(jid,pid,cid,sid,round);
     S.scores[cid][sid][jid][pid][round].submitted=true;
     pushScore(buildPayload(jid,pid,cid,sid,round,'smack'));
-    closeModal(); renderSmackForm(); renderBoard(); showToast('✅ ส่งคะแนนแล้ว!'); updateTs();
+    closeModal(); if(cid===KOF_CID) renderKofForm(); else renderSmackForm(); renderBoard(); showToast('✅ ส่งคะแนนแล้ว!'); updateTs();
     return;
   }
   if(!_p) return;
@@ -1565,7 +1625,7 @@ function confirmSubmit(){
   S.scores[cid][sid][jid][pid][round].submitted=true;
   const sDef=CLASSES.find(x=>x.id===cid)?.subs.find(x=>x.id===sid);
   pushScore(buildPayload(jid,pid,cid,sid,round,sDef?.type||'imac'));
-  closeModal(); renderJudgeForm(); renderBoard(); showToast('✅ ส่งคะแนนแล้ว!'); updateTs();
+  closeModal(); renderClassJudgeForm(cid); renderBoard(); showToast('✅ ส่งคะแนนแล้ว!'); updateTs();
 }
 
 // ══════════════════════════════════════════════════
@@ -1600,6 +1660,7 @@ function renderBoard(){
   if(!cDef) return;
   _flightMemo.clear();
 
+  if(cDef.scale==='raw'){ renderRawBoard(cDef,bc); return; }
   const results=S.pilots.map(pilot=>({pilot,displayScore:getPilotDisplay(pilot.id,cDef)}));
   if(!results.some(r=>r.displayScore>0)){
     bc.innerHTML='<div class="empty-state"><div class="icon">⏳</div><p>รอกรรมการให้คะแนน...</p></div>';
@@ -1646,6 +1707,43 @@ function renderBoard(){
   bc.innerHTML=html;
 }
 
+// Scoreboard แบบคะแนนจริง (King of Foamies): คะแนน = เฉลี่ยกรรมการ / 10
+function renderRawBoard(cDef,bc){
+  const sid=cDef.subs[0].id;
+  let results=S.pilots.map(pilot=>({pilot,score:flightRaw(cDef.id,sid,pilot.id,1),n:flightFinals(cDef.id,sid,pilot.id,1).length}));
+  results=results.filter(r=>r.score!==null);
+  if(!results.length){ bc.innerHTML='<div class="empty-state"><div class="icon">⏳</div><p>รอกรรมการให้คะแนน...</p></div>'; return; }
+  results.sort((a,b)=>b.score-a.score);
+  results.forEach((r,i)=>{r.rank=(i>0&&Math.abs(r.score-results[i-1].score)<1e-9)?results[i-1].rank:i+1;});
+  const judges=S.judges.filter(j=>results.some(r=>getFinal(j.id,r.pilot.id,cDef.id,sid,1)!==null));
+  let html='<div class="podium-row">';
+  results.slice(0,Math.min(3,results.length)).forEach(r=>{
+    html+=`<div class="podium-card ${r.rank<=3?'rank-'+r.rank:''}">
+      <div class="pd-rank">${r.rank===1?'🥇':r.rank===2?'🥈':'🥉'}</div>
+      <div class="pd-pilot">${r.pilot.name}</div>
+      <div class="pd-plane">${r.pilot.plane||'–'}</div>
+      <div class="pd-score">${r.score.toFixed(2)}<span> / 10</span></div>
+    </div>`;
+  });
+  html+='</div>';
+  html+=`<div class="stbl-wrap"><table class="stbl"><thead><tr>
+    <th>#</th><th>นักบิน</th>
+    ${judges.map(j=>`<th>${j.name}<br><small style="font-weight:400">(หลัง Penalty)</small></th>`).join('')}
+    <th>คะแนนเฉลี่ย / 10<br><small>${cDef.note}</small></th>
+  </tr></thead><tbody>`;
+  results.forEach(r=>{
+    const rk=['rk1','rk2','rk3'][r.rank-1]||'rkn';
+    html+=`<tr>
+      <td><span class="rk ${rk}">${r.rank}</span></td>
+      <td><div class="pilot-cell">${r.pilot.name}</div><div class="plane-cell">${r.pilot.plane||'–'}</div></td>
+      ${judges.map(j=>{const v=getFinal(j.id,r.pilot.id,cDef.id,sid,1);return `<td>${v!==null?`<span class="jsm">${v.toFixed(2)}</span>`:`<span class="jsm pend">–</span>`}</td>`;}).join('')}
+      <td><div class="wt-score">${r.score.toFixed(2)}</div>${r.n<3?`<small style="color:var(--amber)">กรรมการส่งแล้ว ${r.n}/3</small>`:''}</td>
+    </tr>`;
+  });
+  html+='</tbody></table></div>';
+  bc.innerHTML=html;
+}
+
 // ══════════════════════════════════════════════════
 // OFFICIAL SCORING (ใช้ตรงกันกับ results.html)
 // 1) คะแนนเที่ยวบิน = เฉลี่ยกรรมการหลังหัก penalty
@@ -1668,7 +1766,8 @@ function flightRaw(cid,sid,pid,round){
   if(v.length){
     if(isAeroSub(sid)) out=v.reduce((a,b)=>a+b,0);
     else{
-      if(v.length>=TRIM_MIN_JUDGES){ v=[...v].sort((a,b)=>a-b).slice(1,-1); }
+      const noTrim=CLASSES.find(c=>c.id===cid)?.noTrim;
+      if(!noTrim && v.length>=TRIM_MIN_JUDGES){ v=[...v].sort((a,b)=>a-b).slice(1,-1); }
       out=v.reduce((a,b)=>a+b,0)/v.length;
     }
   }
@@ -2094,6 +2193,7 @@ async function loadFromSheet(){
     populateC3DPilots();
     populateAeroSelectors();
     populateSmackSelectors();
+    populateKofSelectors();
     renderBoard();
     showToast(scoresOk?'✅ โหลดสำเร็จ! ไปที่ Tab ให้คะแนนได้เลย':'⚠️ โหลด Meta ได้ แต่โหลดคะแนนไม่สำเร็จ');
   } else {
@@ -2111,14 +2211,21 @@ async function refreshFromSheet(){
 }
 
 function showPage(p){
+  // ฟอร์ม Basic / Sportsman / Intermediate ใช้ id ซ้ำกัน (sub-btn, tot-after-1, pen-…)
+  // ต้องล้างฟอร์มของแท็บอื่นออก ไม่งั้นคะแนนรวม/ปุ่มส่ง/Penalty ไปอัปเดตผิดแท็บ
+  ['basic','sportman','inter'].forEach(t=>{ if(t!==p){ const el=document.getElementById(t+'-content'); if(el) el.innerHTML=''; } });
+  // ฟอร์ม Smack (3D) กับ King of Foamies ใช้ id ชุดเดียวกัน ล้างอีกฝั่งออกก่อน
+  if(p!=='class3d'){ const el=document.getElementById('c3d-content'); if(el) el.innerHTML=''; }
+  if(p!=='kof'){ const el=document.getElementById('kof-content'); if(el) el.innerHTML=''; }
   document.querySelectorAll('.page').forEach(e=>e.classList.remove('active'));
   document.querySelectorAll('.nav-tab').forEach(e=>e.classList.remove('active'));
   document.getElementById('page-'+p).classList.add('active');
-  ['setup','basic','sportman','inter','class3d','board'].forEach((x,i)=>{if(x===p) document.querySelectorAll('.nav-tab')[i].classList.add('active');});
+  ['setup','basic','sportman','inter','class3d','kof','board'].forEach((x,i)=>{if(x===p) document.querySelectorAll('.nav-tab')[i].classList.add('active');});
   if(p==='board') renderBoard();
   if(p==='basic') { populateClassTabSelectors('basic'); renderClassJudgeForm('basic'); }
   if(p==='sportman') { populateClassTabSelectors('sportman'); renderClassJudgeForm('sportman'); }
   if(p==='inter') { populateClassTabSelectors('inter'); renderClassJudgeForm('inter'); }
+  if(p==='kof') { populateKofSelectors(); renderKofForm(); }
   if(p==='class3d') {
     populateC3DPilots();
     populateAeroSelectors();
