@@ -301,9 +301,9 @@ table.stbl{font-size:15px}
   </div>
 
   <div class="section">
-    <div class="sec-title">🎵 จับคู่กรรมการ – 3D Aeromusical</div>
+    <div class="sec-title">🎵 กลุ่มกรรมการ – 3D Aeromusical</div>
     <p style="font-size:11px;color:var(--dim);margin-bottom:12px">
-      ใช้กรรมการ 6 ท่าน จับคู่เป็น 3 คู่ (Pair A/B/C) แต่ละคู่ดู 2 เกณฑ์ และกรอกคะแนนร่วมกันเป็นค่าเดียว
+      แต่ละกลุ่มมีกรรมการ 1–3 ท่าน ดู 2 เกณฑ์ กรรมการแต่ละท่านให้คะแนนเองแยกกัน ระบบเฉลี่ยภายในกลุ่ม แล้วรวม 3 กลุ่ม (เต็ม 120)
     </p>
     <div class="aero-pair-grid" id="aero-pair-grid"></div>
   </div>
@@ -394,7 +394,7 @@ table.stbl{font-size:15px}
       </select>
     </div>
     <div class="jh-grp" id="c3d-pair-grp">
-      <label>คู่กรรมการ</label>
+      <label>กรรมการ (Aeromusical)</label>
       <select id="aero-sel-pair" onchange="renderAeroForm()"></select>
     </div>
     <div class="jh-grp" id="c3d-judge-grp" style="display:none">
@@ -408,7 +408,7 @@ table.stbl{font-size:15px}
     <div class="flight-badge" id="c3d-flight-badge">ROUND 1</div>
   </div>
   <div id="c3d-content">
-    <div class="empty-state"><div class="icon">🎵</div><p>เลือก Sub-class, คู่กรรมการ และนักบิน<br>เพื่อเริ่มให้คะแนน 3D Class</p></div>
+    <div class="empty-state"><div class="icon">🎵</div><p>เลือก Sub-class, ชื่อกรรมการ และนักบิน<br>เพื่อเริ่มให้คะแนน 3D Class</p></div>
   </div>
 </div>
 </div>
@@ -587,7 +587,7 @@ function renderJudgeSetup(){
     </div>`).join('');
 }
 function addJudge(){
-  if(S.judges.length>=6){showToast('สูงสุด 6 ท่าน (สำหรับ Aeromusical 3 คู่)');return;}
+  if(S.judges.length>=24){showToast('สูงสุด 24 ท่าน');return;}
   S.judges.push({id:'j'+Date.now(),name:''});
   renderJudgeSetup();
   renderAeroPairSetup();
@@ -730,12 +730,15 @@ async function pullAllScores(){
       const penaltyId=penaltyPct===10?'p10':penaltyPct===5?'p5':'none';
 
       if(scoreType==='aero'){
+        const slot=aeroSlotFromRow(judgeOrPairId,rawJSON);
+        delete rawJSON.grp;
+        const judgeOrPairId_=slot;
         if(!AeroS.scores[cls]) AeroS.scores[cls]={};
-        if(!AeroS.scores[cls][judgeOrPairId]) AeroS.scores[cls][judgeOrPairId]={};
-        if(!AeroS.scores[cls][judgeOrPairId][pid]) AeroS.scores[cls][judgeOrPairId][pid]={};
+        if(!AeroS.scores[cls][judgeOrPairId_]) AeroS.scores[cls][judgeOrPairId_]={};
+        if(!AeroS.scores[cls][judgeOrPairId_][pid]) AeroS.scores[cls][judgeOrPairId_][pid]={};
         const d={penalty:penaltyId,submitted:true};
         Object.assign(d,rawJSON);
-        AeroS.scores[cls][judgeOrPairId][pid][round]=d;
+        AeroS.scores[cls][judgeOrPairId_][pid][round]=d;
       } else {
         if(!S.scores[cls]) S.scores[cls]={};
         if(!S.scores[cls][sub]) S.scores[cls][sub]={};
@@ -769,7 +772,7 @@ async function pullMeta(){
     if(cfg.pilots?.length)       S.pilots=cfg.pilots;
     if(cfg.judges?.length)       S.judges=cfg.judges;
     if(cfg.activeClasses?.length) S.activeClasses=cfg.activeClasses;
-    if(cfg.aeroPairAssign)       AeroS.pairAssign=cfg.aeroPairAssign;
+    if(cfg.aeroPairAssign)       AeroS.pairAssign=normAeroAssign(cfg.aeroPairAssign);
     return true;
   }catch(e){ console.warn('pullMeta failed',e); return false; }
 }
@@ -805,8 +808,9 @@ function buildPayload(jid,pid,cid,sid,round,scoreType){
 function buildAeroPayload(cid,pairId,pilotId,round){
   const d=getAeroObj(cid,pairId,pilotId,round)||{};
   const penaltyPct=PENALTIES.find(p=>p.id===(d.penalty||'none'))?.pct||0;
-  const crits=AERO_CRITERIA.filter(c=>c.pairId===pairId);
-  const rawJSON={};
+  const g=aeroGrp(pairId), jid=aeroJid(pairId);
+  const crits=AERO_CRITERIA.filter(c=>c.pairId===g);
+  const rawJSON={grp:g};
   crits.forEach(c=>{ rawJSON[c.id]=d[c.id]>=0?d[c.id]:0; });
   const raw=crits.reduce((s,c)=>s+(d[c.id]>=0?(d[c.id]/10*c.max):0),0);
   const final=+(raw*(1-penaltyPct/100)).toFixed(4);
@@ -814,7 +818,7 @@ function buildAeroPayload(cid,pairId,pilotId,round){
     submissionId:`${cid}|aero|${round}|${pairId}|${pilotId}`,
     cls:cid, sub:'c3d_aero', round,
     judgeOrPairId:pairId,
-    judgeOrPairName:aeroPairLabel(pairId),
+    judgeOrPairName:`${S.judges.find(j=>j.id===jid)?.name||jid} (Group ${g})`,
     pid:pilotId, pname:S.pilots.find(p=>p.id===pilotId)?.name||pilotId,
     scoreType:'aero', rawJSON, raw, penaltyPct, final
   };
@@ -1683,7 +1687,8 @@ function renderBoard(){
 
   const subLabel=S.bSub?cDef.subs.find(x=>x.id===S.bSub)?.name:(cDef.weights?'Aero 70% + Smack 30% (/1000)':cDef.combine==='best'?'Best Flight เฉลี่ยรวม':'รวมทุก sub-class');
   const aeroView=S.bSub&&isAeroSub(S.bSub);
-  const cols=aeroView?AERO_PAIRS.map(p=>`PAIR ${p}`):S.judges.map(j=>j.name);
+  const bJudges=S.judges.filter(j=>cDef.subs.some(s=>(!S.bSub||S.bSub===s.id)&&!isAeroSub(s.id)&&S.pilots.some(p=>{for(let r=1;r<=s.rounds;r++){if(getFinal(j.id,p.id,cDef.id,s.id,r)!==null)return true;}return false;})));
+  const cols=aeroView?AERO_PAIRS.map(p=>`GROUP ${p}<br><small style="font-weight:400">เฉลี่ยในกลุ่ม</small>`):bJudges.map(j=>j.name);
   html+=`<div class="stbl-wrap"><table class="stbl"><thead><tr>
     <th>#</th><th>นักบิน</th>
     ${cols.map(c=>`<th>${c}<br><small style="font-weight:400">(คะแนนดิบ)</small></th>`).join('')}
@@ -1694,7 +1699,7 @@ function renderBoard(){
     const rk=['rk1','rk2','rk3'][r.rank-1]||'rkn';
     const dataCells=aeroView
       ? AERO_PAIRS.map(p=>{const v=getAeroPairView(p,r.pilot.id,cDef.id,cDef);return`<td>${v!==null?`<span class="jsm">${v.toFixed(2)}</span>`:`<span class="jsm pend">–</span>`}</td>`}).join('')
-      : S.judges.map(j=>{const v=getJudgeView(j.id,r.pilot.id,cDef);return`<td>${v!==null?`<span class="jsm">${v.toFixed(2)}</span>`:`<span class="jsm pend">–</span>`}</td>`}).join('');
+      : bJudges.map(j=>{const v=getJudgeView(j.id,r.pilot.id,cDef);return`<td>${v!==null?`<span class="jsm">${v.toFixed(2)}</span>`:`<span class="jsm pend">–</span>`}</td>`}).join('');
     html+=`<tr>
       <td><span class="rk ${rk}">${r.rank}</span></td>
       <td><div class="pilot-cell">${r.pilot.name}</div><div class="plane-cell">${r.pilot.plane||'–'}</div></td>
@@ -1756,7 +1761,7 @@ function renderRawBoard(cDef,bc){
 const TRIM_MIN_JUDGES=5;
 const _flightMemo=new Map();
 function flightFinals(cid,sid,pid,round){
-  if(isAeroSub(sid)) return AERO_PAIRS.map(p=>getAeroFinal(cid,p,pid,round)).filter(v=>v!==null);
+  if(isAeroSub(sid)) return aeroSlots(cid).map(sl=>getAeroFinal(cid,sl,pid,round)).filter(v=>v!==null);
   return S.judges.map(j=>getFinal(j.id,pid,cid,sid,round)).filter(v=>v!==null);
 }
 function flightRaw(cid,sid,pid,round){
@@ -1764,7 +1769,7 @@ function flightRaw(cid,sid,pid,round){
   if(_flightMemo.has(k)) return _flightMemo.get(k);
   let v=flightFinals(cid,sid,pid,round), out=null;
   if(v.length){
-    if(isAeroSub(sid)) out=v.reduce((a,b)=>a+b,0);
+    if(isAeroSub(sid)) out=aeroRoundScore(cid,pid,round);
     else{
       const noTrim=CLASSES.find(c=>c.id===cid)?.noTrim;
       if(!noTrim && v.length>=TRIM_MIN_JUDGES){ v=[...v].sort((a,b)=>a-b).slice(1,-1); }
@@ -1837,9 +1842,15 @@ function subBestScore(pid,cid,sid,sDef){
 
 // Average across the 3 pairs for one specific round (Aeromusical)
 // Aeromusical: 3 คู่ให้คะแนนคนละหัวข้อ → รวมกัน (เต็ม 120)
+// Aeromusical (ธ.ค. 2026): กรรมการให้คะแนนรายคน → เฉลี่ยในกลุ่ม → รวม 3 กลุ่ม (เต็ม 120)
+// กลุ่มที่ยังไม่มีใครส่ง = 0 ในส่วนนั้น
+function aeroGroupAvg(cid,grp,pid,round){
+  const v=aeroSlots(cid).filter(sl=>aeroGrp(sl)===grp).map(sl=>getAeroFinal(cid,sl,pid,round)).filter(x=>x!==null);
+  return v.length?v.reduce((a,b)=>a+b,0)/v.length:null;
+}
 function aeroRoundScore(cid,pid,round){
-  const pv=AERO_PAIRS.map(pair=>getAeroFinal(cid,pair,pid,round)).filter(v=>v!==null);
-  return pv.length?pv.reduce((a,b)=>a+b,0):null;
+  const gv=AERO_PAIRS.map(g=>aeroGroupAvg(cid,g,pid,round));
+  return gv.some(x=>x!==null)?gv.reduce((a,b)=>a+(b??0),0):null;
 }
 
 // 3D Class: best ของแต่ละ sub ปรับเป็นสเกล 1000 (คนที่ดีที่สุดใน sub = 1000)
@@ -1868,10 +1879,9 @@ const AERO_SUB_IDS=['c3d_aero'];
 function isAeroSub(sid){ return AERO_SUB_IDS.includes(sid); }
 
 function avgAeroForPilot(cid,pid){
-  // average of the 3 pairs' round-averages (used outside best-flight contexts)
   const pv=AERO_PAIRS.map(pair=>{
     const rv=[];
-    for(let r=1;r<=AERO_ROUNDS;r++){ const v=getAeroFinal(cid,pair,pid,r); if(v!==null) rv.push(v); }
+    for(let r=1;r<=AERO_ROUNDS;r++){ const v=aeroGroupAvg(cid,pair,pid,r); if(v!==null) rv.push(v); }
     return rv.length?rv.reduce((a,b)=>a+b,0)/rv.length:null;
   }).filter(v=>v!==null);
   return pv.length?pv.reduce((a,b)=>a+b,0):null;
@@ -1920,10 +1930,10 @@ function getAeroPairView(pair,pid,cid,cDef){
       if(roundAgg!==null && (best===null||roundAgg>best)){ best=roundAgg; bestRound=r; }
     }
     if(bestRound===null) return null;
-    return getAeroFinal(cid,pair,pid,bestRound);
+    return aeroGroupAvg(cid,pair,pid,bestRound);
   }
   const rv=[];
-  for(let r=1;r<=AERO_ROUNDS;r++){ const v=getAeroFinal(cid,pair,pid,r); if(v!==null) rv.push(v); }
+  for(let r=1;r<=AERO_ROUNDS;r++){ const v=aeroGroupAvg(cid,pair,pid,r); if(v!==null) rv.push(v); }
   return rv.length?rv.reduce((a,b)=>a+b,0)/rv.length:null;
 }
 
@@ -1942,10 +1952,25 @@ const AERO_PAIRS=['A','B','C'];
 const AERO_ROUNDS=2; // 3D Aeromusical – 2 เที่ยวบิน (per spec)
 const AERO_TARGET_CLASSES=['class3d']; // sub-class "Aeromusical" lives under this
 
+const AERO_GROUP_SIZE=3;
 let AeroS={
-  pairAssign:{A:[null,null],B:[null,null],C:[null,null]}, // judge ids per pair
-  scores:{}, // [classId][pairId][pilotId][round] = {raw, penalty, submitted}
+  pairAssign:{A:[null,null,null],B:[null,null,null],C:[null,null,null]}, // judge ids per group (1–3)
+  scores:{}, // [classId][slot "G~judgeId"][pilotId][round] = {criteria…, penalty, submitted}
 };
+const aeroGrp=sl=>String(sl).split('~')[0];
+const aeroJid=sl=>String(sl).split('~')[1]||'';
+function normAeroAssign(a){
+  const o={}; AERO_PAIRS.forEach(g=>{const arr=(a&&a[g])||[]; o[g]=[0,1,2].map(i=>arr[i]||null);}); return o;
+}
+// แถวจากชีต → slot (รองรับข้อมูลเก่าแบบคู่ "A" และแบบใหม่ "A~j123")
+function aeroSlotFromRow(id,raw){
+  id=String(id);
+  if(id.includes('~')) return id;
+  if(AERO_PAIRS.includes(id)) return id+'~pair';
+  const g=raw&&raw.grp?raw.grp:(AERO_CRITERIA.find(c=>raw&&raw[c.id]!==undefined)?.pairId||'A');
+  return g+'~'+id;
+}
+function aeroSlots(cid){ return Object.keys(AeroS.scores[cid]||{}); }
 
 function renderAeroPairSetup(){
   const el=document.getElementById('aero-pair-grid');
@@ -1953,11 +1978,9 @@ function renderAeroPairSetup(){
   el.innerHTML=AERO_PAIRS.map(pid=>{
     const crits=AERO_CRITERIA.filter(c=>c.pairId===pid);
     const opts=()=>'<option value="">-- เลือกกรรมการ --</option>'+S.judges.map(j=>`<option value="${j.id}">${j.name}</option>`).join('');
-    const [j1,j2]=AeroS.pairAssign[pid];
     return `<div class="aero-pair-card">
-      <div class="pair-label">PAIR ${pid}</div>
-      <select onchange="setAeroPairJudge('${pid}',0,this.value)">${opts()}</select>
-      <select onchange="setAeroPairJudge('${pid}',1,this.value)">${opts()}</select>
+      <div class="pair-label">GROUP ${pid}</div>
+      ${[0,1,2].map(i=>`<select onchange="setAeroPairJudge('${pid}',${i},this.value)">${opts()}</select>`).join('')}
       <div class="aero-pair-name" id="aero-pair-name-${pid}">${aeroPairLabel(pid)}</div>
       ${crits.map(c=>`<span class="aero-crit-tag">${c.name} (${c.max}K)</span>`).join('')}
     </div>`;
@@ -1966,8 +1989,7 @@ function renderAeroPairSetup(){
   AERO_PAIRS.forEach(pid=>{
     const card=el.children[AERO_PAIRS.indexOf(pid)];
     const sels=card.querySelectorAll('select');
-    sels[0].value=AeroS.pairAssign[pid][0]||'';
-    sels[1].value=AeroS.pairAssign[pid][1]||'';
+    sels.forEach((sel,i)=>{ sel.value=AeroS.pairAssign[pid][i]||''; });
   });
 }
 
@@ -1978,19 +2000,18 @@ function setAeroPairJudge(pid,slot,jid){
 }
 
 function aeroPairLabel(pid){
-  const [j1,j2]=AeroS.pairAssign[pid];
-  const n1=S.judges.find(j=>j.id===j1)?.name;
-  const n2=S.judges.find(j=>j.id===j2)?.name;
-  if(n1&&n2) return `${n1} + ${n2}`;
-  if(n1||n2) return `${n1||n2} + (รอเลือก)`;
-  return 'ยังไม่ได้จับคู่';
+  if(String(pid).includes('~')){ const n=S.judges.find(j=>j.id===aeroJid(pid))?.name; return `${n||aeroJid(pid)} · Group ${aeroGrp(pid)}`; }
+  const names=(AeroS.pairAssign[pid]||[]).map(id=>S.judges.find(j=>j.id===id)?.name).filter(Boolean);
+  return names.length?names.join(' + '):'ยังไม่ได้เลือกกรรมการ';
 }
 
 function populateAeroSelectors(){
   const sp=document.getElementById('aero-sel-pair');
   if(!sp) return;
-  sp.innerHTML='<option value="">-- คู่กรรมการ --</option>'+AERO_PAIRS.map(pid=>
-    `<option value="${pid}">PAIR ${pid} · ${aeroPairLabel(pid)}</option>`).join('');
+  const keep=sp.value;
+  sp.innerHTML='<option value="">-- กรรมการ --</option>'+AERO_PAIRS.map(g=>
+    (AeroS.pairAssign[g]||[]).filter(Boolean).map(jid=>`<option value="${g}~${jid}">${S.judges.find(j=>j.id===jid)?.name||jid} · Group ${g}</option>`).join('')).join('');
+  if([...sp.options].some(o=>o.value===keep)) sp.value=keep;
 }
 
 function renderAeroForm(){
@@ -1999,16 +2020,16 @@ function renderAeroForm(){
   const cid=AERO_TARGET_CLASSES[0];
   const el=document.getElementById('c3d-content');
   if(!pid||!pilotId||!cid){
-    el.innerHTML='<div class="empty-state"><div class="icon">🎵</div><p>เลือกคู่กรรมการ และนักบิน<br>เพื่อเริ่มให้คะแนน 3D Aeromusical</p></div>';
+    el.innerHTML='<div class="empty-state"><div class="icon">🎵</div><p>เลือกชื่อกรรมการ และนักบิน<br>เพื่อเริ่มให้คะแนน 3D Aeromusical</p></div>';
     return;
   }
   const round=getAeroNextRound(cid,pid,pilotId);
   document.getElementById('c3d-flight-badge').textContent=`ROUND ${round}`;
   if(round>AERO_ROUNDS){
-    el.innerHTML=`<div class="empty-state"><div class="icon">✅</div><p>PAIR ${pid} ให้คะแนนนักบินคนนี้<br>ครบ ${AERO_ROUNDS} เที่ยวบินแล้ว</p></div>`;
+    el.innerHTML=`<div class="empty-state"><div class="icon">✅</div><p>${aeroPairLabel(pid)} ให้คะแนนนักบินคนนี้<br>ครบ ${AERO_ROUNDS} เที่ยวบินแล้ว</p></div>`;
     return;
   }
-  const crits=AERO_CRITERIA.filter(c=>c.pairId===pid);
+  const crits=AERO_CRITERIA.filter(c=>c.pairId===aeroGrp(pid));
   const existing=getAeroObj(cid,pid,pilotId,round)||{};
   let html='';
   crits.forEach(c=>{
@@ -2134,7 +2155,7 @@ function refreshAeroTotals(cid,pid,pilotId,round){
 
 function calcAeroTotal(cid,pid,pilotId,round){
   const d=getAeroObj(cid,pid,pilotId,round);
-  const crits=AERO_CRITERIA.filter(c=>c.pairId===pid);
+  const crits=AERO_CRITERIA.filter(c=>c.pairId===aeroGrp(pid));
   const raw=d?crits.reduce((s,c)=>{ const v=d[c.id]; return s+(v>=0?(v/10*c.max):0); },0):0;
   const penPct=PENALTIES.find(p=>p.id===(d?.penalty||'none'))?.pct||0;
   const after=+(raw*(1-penPct/100)).toFixed(2);
@@ -2167,7 +2188,7 @@ function openAeroModal(cid,pid,pilotId,round){
   const pname=S.pilots.find(p=>p.id===pilotId)?.name||'?';
   const penLabel=penPct>0?`<span style="color:var(--red)">−${penPct}%</span>`:`<span style="color:var(--green)">ไม่มี</span>`;
   document.getElementById('confirm-text').innerHTML=
-    `PAIR ${pid} (${aeroPairLabel(pid)}) → <strong>${pname}</strong><br>
+    `${aeroPairLabel(pid)} → <strong>${pname}</strong><br>
      ${cDef?.name||''} · Aeromusical · Round ${round}<br>
      คะแนนดิบ: <strong>${raw.toFixed(1)}</strong> | Penalty: ${penLabel}<br>
      <strong style="color:var(--accent);font-size:22px">${after.toFixed(2)}</strong> คะแนน<br><br>ยืนยัน?`;
