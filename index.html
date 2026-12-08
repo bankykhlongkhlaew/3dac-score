@@ -262,6 +262,23 @@ table.stbl{font-size:15px}
 .modal p{font-size:15px;color:var(--dim)}
 .toast{font-size:15px;background:#fff;box-shadow:0 4px 14px rgba(0,0,0,.15)}
 @media(max-width:480px){.nav-tab{font-size:13px}.sbtn{font-size:16px !important}.sbtn.half{font-size:13px !important}}
+.outbox-badge{position:fixed;left:12px;bottom:14px;z-index:290;border-radius:20px;padding:8px 14px;font-weight:700;font-size:14px;cursor:pointer;box-shadow:0 3px 12px rgba(0,0,0,.18);user-select:none}
+.outbox-badge.clear{background:#e9f7ef;border:1.5px solid var(--green);color:var(--green)}
+.outbox-badge.pending{background:#fff4e5;border:2px solid var(--amber);color:var(--amber);animation:obpulse 1.6s infinite}
+@keyframes obpulse{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}
+.outbox-panel{display:none;position:fixed;left:12px;bottom:62px;z-index:295;width:min(420px,calc(100vw - 24px));max-height:65vh;overflow:auto;background:#fff;border:1.5px solid var(--border);border-radius:12px;padding:14px;box-shadow:0 8px 28px rgba(0,0,0,.22)}
+.outbox-panel.open{display:block}
+.outbox-panel h4{font-size:16px;margin-bottom:6px}
+.outbox-panel .ob-row{border-bottom:1px solid var(--border2);padding:7px 0;font-size:14px}
+.outbox-panel .ob-btns{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 4px}
+.outbox-panel button{border-radius:8px;padding:8px 12px;font-weight:700;font-size:13px;cursor:pointer;border:1.5px solid var(--accent);background:#eef4fc;color:var(--accent)}
+.outbox-panel button.primary{background:var(--accent);color:#fff}
+.compl-panel{display:none;position:fixed;inset:5vh 4vw;z-index:310;background:#fff;border:1.5px solid var(--border);border-radius:14px;box-shadow:0 10px 40px rgba(0,0,0,.3);padding:16px 18px;overflow:auto}
+.compl-panel.open{display:block}
+.compl-panel .cp-head{margin-top:14px;padding:6px 10px;background:var(--card2);border-left:4px solid var(--accent);font-size:15px}
+.compl-panel .cp-head span{color:var(--dim);font-size:13px}
+.compl-panel .cp-row{padding:5px 10px;border-bottom:1px solid var(--border2);font-size:14px}
+.compl-panel .cp-ok{padding:5px 10px;color:var(--green);font-size:14px}
 </style>
 </head>
 <body>
@@ -448,6 +465,7 @@ table.stbl{font-size:15px}
   <div class="board-footer">
     <div><span class="live-dot"></span>อัปเดตอัตโนมัติ &nbsp;|&nbsp; <span id="sync-status" style="font-size:11px">–</span></div>
     <div style="display:flex;gap:10px;align-items:center">
+      <button onclick="openCompleteness(true)" style="background:rgba(196,16,44,.08);border:1px solid var(--red);color:var(--red);border-radius:7px;padding:5px 12px;font-family:'Rajdhani',sans-serif;font-weight:700;font-size:12px;cursor:pointer">🔎 ตรวจคะแนนที่ขาด</button>
       <button onclick="refreshFromSheet()" style="background:rgba(0,212,255,.12);border:1px solid var(--accent);color:var(--accent);border-radius:7px;padding:5px 12px;font-family:'Rajdhani',sans-serif;font-weight:700;font-size:12px;cursor:pointer;letter-spacing:1px">🔄 รีเฟรชจาก Sheet</button>
       <div id="last-update">–</div>
     </div>
@@ -676,22 +694,169 @@ function jsonpPost(payload){
   });
 }
 
-// ── Push one score entry to Sheet ──
+// ══════════════════════════════════════════════════
+// OUTBOX — เก็บคะแนนไว้ในเครื่องก่อน แล้วส่งซ้ำจนกว่าชีตจะตอบรับ
+// ══════════════════════════════════════════════════
+const OUTBOX_KEY='3dac_outbox_v1', SENTLOG_KEY='3dac_sentlog_v1', SENTLOG_MAX=1500;
+const RETRY_MS=20000;
+let _flushing=false;
+function _lsGet(k){ try{ return JSON.parse(localStorage.getItem(k)||'[]'); }catch(_){ return []; } }
+function _lsSet(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); return true; }catch(_){ return false; } }
+function outboxList(){ return _lsGet(OUTBOX_KEY); }
+function outboxSave(list){ _lsSet(OUTBOX_KEY,list); renderOutboxBadge(); }
+function sentLogAdd(item){
+  const log=_lsGet(SENTLOG_KEY); log.push(item);
+  if(log.length>SENTLOG_MAX) log.splice(0,log.length-SENTLOG_MAX);
+  _lsSet(SENTLOG_KEY,log);
+}
+function outboxAdd(payload){
+  const list=outboxList().filter(x=>x.payload.submissionId!==payload.submissionId); // คะแนนใหม่ทับของเก่าที่ยังค้าง
+  list.push({payload, queuedAt:new Date().toISOString(), tries:0, lastError:''});
+  outboxSave(list);
+}
+
+// ── Push one score entry: เก็บลงคิวก่อนเสมอ แล้วพยายามส่ง ──
 async function pushScore(payload){
-  setSyncStatus('syncing');
-  try{
-    await jsonpPost({
-      action:'submitScore',
-      ...payload,
-      rawJSON:JSON.stringify(payload.rawJSON||{})
-    });
-    setSyncStatus('ok');
-    setTimeout(()=>setSyncStatus('idle'),3000);
-  }catch(e){
-    setSyncStatus('error');
-    console.error('pushScore failed',e);
+  outboxAdd(payload);
+  sentLogAdd({payload, at:new Date().toISOString(), status:'queued'});
+  return flushOutbox();
+}
+
+async function sendOne(payload){
+  const data=await jsonpPost({
+    action:'submitScore',
+    ...payload,
+    rawJSON:JSON.stringify(payload.rawJSON||{})
+  });
+  if(data && (data.error || data.ok===false || data.status==='error')) throw new Error(data.error||data.message||'server error');
+  return data;
+}
+
+async function flushOutbox(manual){
+  if(_flushing) return;
+  let list=outboxList();
+  if(!list.length){ renderOutboxBadge(); return; }
+  _flushing=true; setSyncStatus('syncing',`⏳ กำลังส่ง ${list.length} รายการ...`);
+  let okCount=0, fail=0;
+  for(const item of [...list]){
+    try{
+      await sendOne(item.payload);
+      okCount++;
+      list=outboxList().filter(x=>!(x.payload.submissionId===item.payload.submissionId && x.queuedAt===item.queuedAt));
+      outboxSave(list);
+      sentLogAdd({payload:item.payload, at:new Date().toISOString(), status:'sent'});
+    }catch(e){
+      fail++;
+      list=outboxList().map(x=>(x.payload.submissionId===item.payload.submissionId && x.queuedAt===item.queuedAt)?{...x,tries:(x.tries||0)+1,lastError:String(e.message||e)}:x);
+      outboxSave(list);
+      break; // เน็ตยังไม่ดี — หยุดไว้ก่อน รอรอบถัดไป
+    }
+  }
+  _flushing=false;
+  const left=outboxList().length;
+  if(left){
+    setSyncStatus('error',`❌ ยังส่งไม่ได้ · รอส่ง ${left} รายการ (เก็บไว้ในเครื่องแล้ว จะส่งซ้ำอัตโนมัติ)`);
+    if(manual) showToast(`⚠️ ส่งได้ ${okCount} · ยังค้าง ${left} — เน็ตยังไม่ดี จะลองใหม่อัตโนมัติ`);
+  } else {
+    setSyncStatus('ok', okCount?`✅ ส่งเข้าชีตแล้ว ${okCount} รายการ`:undefined);
+    if(okCount) showToast(`✅ คะแนนเข้าชีตแล้ว (${okCount} รายการ)`);
+    setTimeout(()=>{ if(!outboxList().length) setSyncStatus('idle'); },3000);
+  }
+  renderOutboxBadge();
+}
+
+// นำคะแนนที่ยังค้างในคิว กลับใส่ใน state หลังโหลดจากชีต (ป้ายรอบจะได้ไม่ถอยกลับ และคะแนนไม่หาย)
+function reapplyOutbox(){
+  outboxList().forEach(({payload:p})=>{
+    const penalty=p.penaltyPct===10?'p10':p.penaltyPct===5?'p5':'none';
+    const raw={...(p.rawJSON||{})};
+    if(p.scoreType==='aero'){
+      const slot=(typeof aeroSlotFromRow==='function')?aeroSlotFromRow(String(p.judgeOrPairId),raw):p.judgeOrPairId;
+      delete raw.grp;
+      AeroS.scores[p.cls]=AeroS.scores[p.cls]||{};
+      AeroS.scores[p.cls][slot]=AeroS.scores[p.cls][slot]||{};
+      AeroS.scores[p.cls][slot][p.pid]=AeroS.scores[p.cls][slot][p.pid]||{};
+      AeroS.scores[p.cls][slot][p.pid][p.round]=Object.assign({penalty,submitted:true,pending:true},raw);
+    } else {
+      const j=String(p.judgeOrPairId);
+      S.scores[p.cls]=S.scores[p.cls]||{};
+      S.scores[p.cls][p.sub]=S.scores[p.cls][p.sub]||{};
+      S.scores[p.cls][p.sub][j]=S.scores[p.cls][p.sub][j]||{};
+      S.scores[p.cls][p.sub][j][p.pid]=S.scores[p.cls][p.sub][j][p.pid]||{};
+      S.scores[p.cls][p.sub][j][p.pid][p.round]=Object.assign({penalty,submitted:true,pending:true},raw);
+    }
+  });
+}
+
+function _subLabel(p){
+  const c=CLASSES.find(x=>x.id===p.cls); const sd=c?.subs.find(x=>x.id===p.sub);
+  return `${c?.name||p.cls}${sd&&c.subs.length>1?' · '+sd.name:''}`;
+}
+function renderOutboxBadge(){
+  const el=document.getElementById('outbox-badge'); if(!el) return;
+  const n=outboxList().length;
+  el.className='outbox-badge '+(n?'pending':'clear');
+  el.innerHTML=n?`⏳ รอส่ง <b>${n}</b>`:'✅ ส่งครบ';
+  const panel=document.getElementById('outbox-panel');
+  if(panel && panel.classList.contains('open')) renderOutboxPanel();
+}
+function toggleOutboxPanel(){
+  const panel=document.getElementById('outbox-panel');
+  panel.classList.toggle('open');
+  if(panel.classList.contains('open')) renderOutboxPanel();
+}
+function renderOutboxPanel(){
+  const list=outboxList();
+  const body=document.getElementById('outbox-list');
+  if(!list.length){
+    body.innerHTML='<div style="color:var(--green);font-weight:700;padding:10px 0">✅ ไม่มีคะแนนค้าง — ทุกคะแนนในเครื่องนี้เข้าชีตแล้ว</div>';
+  } else {
+    body.innerHTML=list.map(({payload:p,queuedAt,tries,lastError})=>{
+      const t=new Date(queuedAt); const hh=t.getHours().toString().padStart(2,'0')+':'+t.getMinutes().toString().padStart(2,'0');
+      return `<div class="ob-row"><div><b>${p.pname}</b> · ${_subLabel(p)} · <b>R${p.round}</b></div>
+        <div style="font-size:12px;color:var(--dim)">กรรมการ ${p.judgeOrPairName} · คะแนน ${(+p.final).toFixed(2)} · กดส่ง ${hh}${tries?` · ลองแล้ว ${tries} ครั้ง`:''}${lastError?` · ${lastError}`:''}</div></div>`;
+    }).join('');
   }
 }
+function _backupText(items){
+  return items.map(({payload:p,at,status})=>{
+    const t=new Date(at); const hh=t.getHours().toString().padStart(2,'0')+':'+t.getMinutes().toString().padStart(2,'0');
+    const detail=Object.entries(p.rawJSON||{}).filter(([k])=>k!=='grp').map(([k,v])=>`${k}=${v}`).join(' ');
+    return `${hh} ${status==='queued'?'⏳':'✅'} ${p.judgeOrPairName} → ${p.pname} | ${_subLabel(p)} R${p.round} | รวม ${(+p.final).toFixed(2)}${p.penaltyPct?` (−${p.penaltyPct}%)`:''} | ${detail}`;
+  }).join('\n');
+}
+function _latestPerSubmission(){
+  // log มีทั้ง queued และ sent — เก็บแถวล่าสุดของแต่ละคะแนน + ระบุว่ายังค้างหรือไม่
+  const pend=new Set(outboxList().map(x=>x.payload.submissionId));
+  const m=new Map();
+  _lsGet(SENTLOG_KEY).forEach(x=>m.set(x.payload.submissionId,x));
+  return [...m.values()].map(x=>({...x,status:pend.has(x.payload.submissionId)?'queued':'sent'}));
+}
+function copyBackupText(){
+  const items=_latestPerSubmission();
+  if(!items.length){ showToast('ยังไม่มีคะแนนที่กดส่งจากเครื่องนี้'); return; }
+  const txt=`3DAC สำรองคะแนนจากเครื่องกรรมการ (${items.length} รายการ)\n⏳=ยังไม่เข้าชีต ✅=เข้าชีตแล้ว\n`+_backupText(items);
+  const done=()=>showToast('📋 คัดลอกแล้ว — วางใน LINE ส่งให้ผู้จัดได้เลย');
+  if(navigator.clipboard?.writeText) navigator.clipboard.writeText(txt).then(done).catch(()=>_fallbackCopy(txt,done));
+  else _fallbackCopy(txt,done);
+}
+function _fallbackCopy(txt,done){
+  const ta=document.createElement('textarea'); ta.value=txt; ta.style.position='fixed'; ta.style.opacity='0';
+  document.body.appendChild(ta); ta.select();
+  try{ document.execCommand('copy'); done(); }catch(_){ showToast('คัดลอกไม่ได้ — ใช้ปุ่มดาวน์โหลดไฟล์แทน'); }
+  document.body.removeChild(ta);
+}
+function downloadBackup(){
+  const items=_latestPerSubmission();
+  const blob=new Blob([JSON.stringify({exportedAt:new Date().toISOString(),pending:outboxList(),scores:items},null,1)],{type:'application/json'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  const d=new Date(); a.download=`3dac-backup-${d.getMonth()+1}-${d.getDate()}_${d.getHours()}${String(d.getMinutes()).padStart(2,'0')}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+setInterval(()=>{ if(outboxList().length) flushOutbox(); },RETRY_MS);
+window.addEventListener('online',()=>flushOutbox());
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden) flushOutbox(); });
 
 // ── Save meta (pilots/judges/pairs) ──
 async function pushMeta(){
@@ -753,10 +918,13 @@ async function pullAllScores(){
       }
     });
 
+    reapplyOutbox();
     setSyncStatus('ok');
     setTimeout(()=>setSyncStatus('idle'),3000);
+    if(outboxList().length) setTimeout(()=>flushOutbox(),500);
     return true;
   }catch(e){
+    reapplyOutbox();
     setSyncStatus('error');
     console.error('pullAllScores failed',e);
     return false;
@@ -1612,7 +1780,7 @@ function confirmSubmit(){
     ensureAeroObj(cid,pid,pilotId,round);
     AeroS.scores[cid][pid][pilotId][round].submitted=true;
     pushScore(buildAeroPayload(cid,pid,pilotId,round));
-    closeModal(); renderAeroForm(); renderBoard(); showToast('✅ ส่งคะแนนแล้ว!'); updateTs();
+    closeModal(); renderAeroForm(); renderBoard(); showToast('💾 บันทึกในเครื่องแล้ว · กำลังส่งเข้าชีต...'); updateTs();
     return;
   }
   if(_smackP){
@@ -1620,7 +1788,7 @@ function confirmSubmit(){
     ensureObj(jid,pid,cid,sid,round);
     S.scores[cid][sid][jid][pid][round].submitted=true;
     pushScore(buildPayload(jid,pid,cid,sid,round,'smack'));
-    closeModal(); if(cid===KOF_CID) renderKofForm(); else renderSmackForm(); renderBoard(); showToast('✅ ส่งคะแนนแล้ว!'); updateTs();
+    closeModal(); if(cid===KOF_CID) renderKofForm(); else renderSmackForm(); renderBoard(); showToast('💾 บันทึกในเครื่องแล้ว · กำลังส่งเข้าชีต...'); updateTs();
     return;
   }
   if(!_p) return;
@@ -1629,7 +1797,7 @@ function confirmSubmit(){
   S.scores[cid][sid][jid][pid][round].submitted=true;
   const sDef=CLASSES.find(x=>x.id===cid)?.subs.find(x=>x.id===sid);
   pushScore(buildPayload(jid,pid,cid,sid,round,sDef?.type||'imac'));
-  closeModal(); renderClassJudgeForm(cid); renderBoard(); showToast('✅ ส่งคะแนนแล้ว!'); updateTs();
+  closeModal(); renderClassJudgeForm(cid); renderBoard(); showToast('💾 บันทึกในเครื่องแล้ว · กำลังส่งเข้าชีต...'); updateTs();
 }
 
 // ══════════════════════════════════════════════════
@@ -2258,10 +2426,79 @@ function showToast(m){const t=document.getElementById('toast');t.textContent=m;t
 function updateTs(){const d=new Date();document.getElementById('last-update').textContent=`อัปเดต ${d.getHours().toString().padStart(2,'0')}:${d.getMinutes().toString().padStart(2,'0')}:${d.getSeconds().toString().padStart(2,'0')}`;}
 setInterval(()=>{if(document.getElementById('page-board').classList.contains('active')){renderBoard();updateTs();}},5000);
 
+
+// ══════════════════════════════════════════════════
+// ตรวจความครบของคะแนน (สำหรับผู้จัด)
+// กรรมการที่ "ควรมี" ของแต่ละรุ่น = กรรมการที่เคยส่งคะแนนรุ่นนั้นอย่างน้อย 1 ครั้ง
+// นักบินที่ "ควรมี" = นักบินที่มีคะแนนรุ่นนั้นอย่างน้อย 1 รายการ
+// ══════════════════════════════════════════════════
+function completenessReport(){
+  const out=[];
+  const jName=id=>{ const jid=String(id).includes('~')?String(id).split('~')[1]:id; const n=S.judges.find(j=>j.id===jid)?.name||jid; return String(id).includes('~')?`${n} (${String(id).split('~')[0]})`:n; };
+  const pName=id=>S.pilots.find(p=>p.id===id)?.name||id;
+  CLASSES.forEach(c=>{
+    c.subs.forEach(sd=>{
+      const isAero=isAeroSub(sd.id);
+      const store=isAero?(AeroS.scores[c.id]||{}):(S.scores[c.id]?.[sd.id]||{});
+      const judges=Object.keys(store);
+      if(!judges.length) return;
+      const pilots=new Set();
+      judges.forEach(j=>Object.keys(store[j]||{}).forEach(pid=>pilots.add(pid)));
+      for(let r=1;r<=sd.rounds;r++){
+        const rows=[];
+        [...pilots].forEach(pid=>{
+          const have=judges.filter(j=>store[j]?.[pid]?.[r]?.submitted);
+          if(!have.length) { rows.push({pid,missing:'ทั้งหมด',n:0}); return; }
+          const miss=judges.filter(j=>!store[j]?.[pid]?.[r]?.submitted);
+          const pend=judges.filter(j=>store[j]?.[pid]?.[r]?.pending);
+          if(miss.length||pend.length) rows.push({pid,missing:miss.map(jName).join(', '),pending:pend.map(jName).join(', '),n:have.length});
+        });
+        out.push({cls:c.name,sub:c.subs.length>1?sd.name:'',round:r,total:judges.length,rows});
+      }
+    });
+  });
+  return out;
+}
+async function openCompleteness(refresh){
+  const box=document.getElementById('compl-panel'); box.classList.add('open');
+  const body=document.getElementById('compl-body');
+  if(refresh){ body.innerHTML='⏳ กำลังโหลดคะแนนล่าสุดจากชีต...'; await pullAllScores(); }
+  const rep=completenessReport();
+  if(!rep.length){ body.innerHTML='ยังไม่มีคะแนน — กด 📥 โหลดข้อมูลจาก Google Sheet ก่อน'; return; }
+  body.innerHTML=rep.map(g=>{
+    const head=`<div class="cp-head">${g.cls}${g.sub?' · '+g.sub:''} · <b>Round ${g.round}</b> <span>(กรรมการ ${g.total} คน)</span></div>`;
+    if(!g.rows.length) return head+`<div class="cp-ok">✅ ครบทุกนักบิน</div>`;
+    return head+g.rows.map(r=>`<div class="cp-row"><b>${pName(r.pid)}</b> — ${r.n===0?'<span style="color:var(--dim)">ยังไม่มีคะแนนรอบนี้เลย (ยังไม่บิน / ไม่ได้บิน)</span>':`มี ${r.n}/${g.total}${r.missing?` · <span style="color:var(--red)">ขาด: ${r.missing}</span>`:''}`}${r.pending?` · <span style="color:var(--amber)">⏳ ค้างในเครื่องนี้: ${r.pending}</span>`:''}</div>`).join('');
+  }).join('');
+  function pName(id){return S.pilots.find(p=>p.id===id)?.name||id;}
+}
+function closeCompleteness(){ document.getElementById('compl-panel').classList.remove('open'); }
+
 // INIT
 S.pilots=[{id:'p1',name:'',plane:''},{id:'p2',name:'',plane:''},{id:'p3',name:'',plane:''}];
 S.judges=[{id:'j1',name:''},{id:'j2',name:''},{id:'j3',name:''}];
 renderClassGrid(); renderPilots(); renderJudgeSetup(); renderAeroPairSetup();
+renderOutboxBadge(); setTimeout(()=>flushOutbox(),1500);
 </script>
+<div id="compl-panel" class="compl-panel">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+    <h3 style="font-size:18px">🔎 ตรวจความครบของคะแนน</h3>
+    <div style="display:flex;gap:8px"><button onclick="openCompleteness(true)" style="border:1.5px solid var(--accent);background:#eef4fc;color:var(--accent);border-radius:8px;padding:7px 12px;font-weight:700;cursor:pointer">🔄 โหลดใหม่</button>
+    <button onclick="closeCompleteness()" style="border:1.5px solid var(--border);background:#fff;border-radius:8px;padding:7px 12px;font-weight:700;cursor:pointer">✕ ปิด</button></div>
+  </div>
+  <div style="font-size:13px;color:var(--dim);margin-top:4px">แสดงเฉพาะนักบินที่คะแนนยังไม่ครบในแต่ละรอบ · "กรรมการที่ควรมี" = กรรมการที่เคยส่งคะแนนรุ่นนั้น</div>
+  <div id="compl-body"></div>
+</div>
+<div id="outbox-badge" class="outbox-badge clear" onclick="toggleOutboxPanel()">✅ ส่งครบ</div>
+<div id="outbox-panel" class="outbox-panel">
+  <h4>📤 คะแนนจากเครื่องนี้</h4>
+  <div style="font-size:13px;color:var(--dim)">คะแนนทุกรายการถูกเก็บในเครื่องก่อนเสมอ ถ้าเน็ตไม่ดีจะส่งซ้ำอัตโนมัติทุก 20 วินาที ไม่ต้องกดส่งใหม่ และปิดแอปได้ คะแนนไม่หาย</div>
+  <div class="ob-btns">
+    <button class="primary" onclick="flushOutbox(true)">🔁 ส่งที่ค้างทั้งหมดตอนนี้</button>
+    <button onclick="copyBackupText()">📋 คัดลอกสำรอง (ส่ง LINE)</button>
+    <button onclick="downloadBackup()">💾 ดาวน์โหลดไฟล์สำรอง</button>
+  </div>
+  <div id="outbox-list"></div>
+</div>
 </body>
 </html>
